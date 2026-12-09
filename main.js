@@ -2079,6 +2079,45 @@ function noClear() {
   var autoPasteEnabled = false;
   var $autoPasteBox = null;
 
+  /**
+   * Unlike counting.gg, "keep" is capped on the number of
+   * digits kept to preserve three-input submissions as the
+   * preferred strategy.
+   * 
+   * When "keep" is empty (represented as an empty string here)
+   * noclear reverts to its initial behavior.
+   */
+  var NO_CLEAR_MAX_KEEP = 6;
+  var NO_CLEAR_KEEP_STORAGE_KEY = 'lce-noclear-keep-digits';
+  var noClearEnabled = false;
+  var $noClearKeepBox = null;
+
+  function normalizeKeepDigits(value) {
+    if (value === null || value === undefined) return '';
+    value = String(value).trim();
+    if (value === '') return '';
+    var n = parseInt(value, 10);
+    if (!isFinite(n)) return '';
+    return Math.max(0, Math.min(NO_CLEAR_MAX_KEEP, n));
+  }
+
+  function getKeepDigits() {
+    return normalizeKeepDigits(localStorage.getItem(NO_CLEAR_KEEP_STORAGE_KEY) ?? NO_CLEAR_MAX_KEEP);
+  }
+
+  function keepFirstDigits(text, keep) {
+    if (keep === '') return text;
+    if (keep <= 0) return '';
+    var seen = 0;
+    for (var i = 0; i < text.length; i++) {
+      if (text[i] >= '0' && text[i] <= '9') {
+        seen++;
+        if (seen == keep) return text.substring(0, i + 1);
+      }
+    }
+    return text;
+  }
+
   function ensureAutoPasteUI() {
     const hasUpdateTextarea =
       ELEMENTS.UPDATE_TEXTAREA && ELEMENTS.UPDATE_TEXTAREA.length > 0;
@@ -2109,14 +2148,42 @@ function noClear() {
     label: 'REMOVE SUBMISSION LAG',
     options: ['Enabled', 'No Clear', 'Auto Paste', 'Disabled'],
     default: 0,
-    help: 'Upon submitting a message, the textbox is immediately cleared to allow you to enter new contents without waiting for your previous submission to be processed.\n\nYou can also stop Reddit from clearing the textbox.',
+    help: 'Upon submitting a message, the textbox is immediately cleared to allow you to enter new contents without waiting for your previous submission to be processed.\n\nYou can also stop Reddit from clearing the textbox. In No Clear mode, only the first few digits (up to 6) are kept, so you always type at least the last 2 digits.',
     onchange: function () {
       var display = this.val();
       enabled = display == 'Enabled';
       autoPasteEnabled = display == 'Auto Paste';
+      noClearEnabled = display == 'No Clear';
 
       if (display == 'No Clear' || display == 'Auto Paste') {
         noClear();
+      }
+
+      if (noClearEnabled) {
+        if (($noClearKeepBox && $noClearKeepBox.length) || !(ELEMENTS.SUBMIT_BUTTON && ELEMENTS.SUBMIT_BUTTON.length > 0))
+          return;
+
+        var $wrap = $(
+          '<span class="rsl-noclear-wrap"><label for="rsl-noclear-keep">keep</label></span>'
+        );
+        $noClearKeepBox = $(
+          `<input id="rsl-noclear-keep" type="number" min="0" max="${NO_CLEAR_MAX_KEEP}" step="1" placeholder="all" title="Digits to keep after submitting. Leave blank to keep the entire post."/>`
+        );
+        $noClearKeepBox.val(getKeepDigits());
+
+        $noClearKeepBox.on('input change', function (e) {
+          var keep = normalizeKeepDigits(this.value);
+          localStorage.setItem(NO_CLEAR_KEEP_STORAGE_KEY, String(keep));
+          if (e.type == 'change') this.value = keep;
+        });
+
+        $wrap.append($noClearKeepBox);
+        $wrap.insertAfter(ELEMENTS.SUBMIT_BUTTON);
+      } else {
+        if ($noClearKeepBox && $noClearKeepBox.length) {
+          $noClearKeepBox.closest('.rsl-noclear-wrap').remove();
+        }
+        $noClearKeepBox = null;
       }
 
       if (autoPasteEnabled) {
@@ -2129,16 +2196,32 @@ function noClear() {
   // Styles
   Styles.add(
     '\n\n\t.liveupdate-listing li.liveupdate.preview {\n\t\topacity: 0.75;\n\t}\n\t.liveupdate-listing li.liveupdate.preview .live-timestamp {\n\t\tvisibility: hidden;\n\t}\n' +
+      '\n\t.rsl-noclear-wrap{ margin-left:10px; font-size:13px; color:#333; vertical-align:middle; white-space:nowrap; }' +
+      '\n\t.rsl-noclear-wrap label{ margin-right:5px; cursor:pointer; }' +
+      '\n\t#rsl-noclear-keep{ width:2.6em; padding:2px 3px; border:1px solid #888; font:inherit; color:#222; text-align:center; vertical-align:middle; -moz-appearance:textfield; appearance:textfield; }' +
+      '\n\t#rsl-noclear-keep::-webkit-outer-spin-button, #rsl-noclear-keep::-webkit-inner-spin-button{ -webkit-appearance:none; margin:0; }' +
+      '\n\t#rsl-noclear-keep::placeholder{ color:#999; }' +
+      '\n\t#rsl-noclear-keep:focus{ border-color:#5f99cf; outline:none; }' +
       '\n\t.rsl-autopaste-wrap{ margin-top:8px; }\n\t#rsl-autopaste-box{ height: auto; width:100%; box-sizing:border-box; }\n\n\t'
   );
   // EVENTS
   // When message is submitted
   ELEMENTS.SUBMIT_BUTTON.on('click', function () {
-    if (!enabled && !autoPasteEnabled) return;
+    if (!enabled && !autoPasteEnabled && !noClearEnabled) return;
 
     setTimeout(function () {
       var val = ELEMENTS.UPDATE_TEXTAREA.val();
       if (val.length == 0) return;
+
+      if (noClearEnabled) {
+        var kept = keepFirstDigits(val, getKeepDigits());
+        ELEMENTS.UPDATE_TEXTAREA.val(kept);
+        var ta = ELEMENTS.UPDATE_TEXTAREA[0];
+        if (ta && ta.setSelectionRange) {
+          ta.setSelectionRange(kept.length, kept.length);
+        }
+        return;
+      }
 
       if (autoPasteEnabled) {
         ensureAutoPasteUI();
